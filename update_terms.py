@@ -16,6 +16,8 @@ COUNCILS = {
     "bromley": "https://www.bromley.gov.uk/schools-colleges/school-term-dates/3",
     "lewisham": "https://lewisham.gov.uk/myservices/education/schools/term-dates",
     "croydon": "https://www.croydon.gov.uk/schools-and-education/schools/school-term-and-holiday-dates",
+    "southwark": "https://www.southwark.gov.uk/schools-and-education/school-term-and-holiday-dates",
+    "greenwich": "https://www.royalgreenwich.gov.uk/schools-and-education/school-term-dates",
 }
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
 MONTHS = "January February March April May June July August September October November December".split()
@@ -23,7 +25,7 @@ MONTHS = "January February March April May June July August September October No
 DATE = rf"({'|'.join(DAYS)})\s*(\d{{1,2}})(?:st|nd|rd|th)?\s+({'|'.join(MONTHS)})(?:\s+(20\d\d))?"
 # Anchored at the start of the line, so "Half term: Monday ..." and "Easter holiday is ..." don't match.
 TERM = re.compile(rf"^(?:Term \d\s*:?\s*)?{DATE}\s*(?:to|-|–|—)\s*{DATE}", re.I)
-YEAR = re.compile(r"^(?:School )?terms? dates\s+(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
+YEAR = re.compile(r"^(?:(?:School )?terms? dates|Academic year)\s+(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
 
 class Problem(Exception): pass
 
@@ -95,7 +97,7 @@ def read_council(council, saved, holidays, this_year, get=fetch):
     url = COUNCILS[council]
     page = get(url)
     years = read_terms(page)
-    # Bromley gives each school year its own page, linked from the others.
+    # Bromley, Southwark and Greenwich give each school year its own page, linked from the others.
     for link, label in re.findall(r'(?is)<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page):
         label = " ".join(lines(label))
         linked = urllib.parse.urljoin(url, html.unescape(link)).split("#")[0]

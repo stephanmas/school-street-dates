@@ -25,7 +25,7 @@ class Tests(unittest.TestCase):
         new, changes, problems, _ = run(page, SAVED, datetime.date(2027, 1, 8))
         self.assertEqual({c: new[c]["terms"] for c in new}, {c: SAVED[c]["terms"] for c in SAVED})
         self.assertEqual(changes, [])
-        self.assertEqual(len(problems), 3)
+        self.assertEqual(len(problems), len(u.COUNCILS))
         self.assertIn(expect, problems[0])
         self.assertEqual(new["bromley"]["checkedOn"], "2026-12-25")     # not passed off as freshly checked
 
@@ -34,6 +34,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(SAVED["bromley"]["terms"][3], {"start": "2027-02-22", "end": "2027-03-25"})
         self.assertEqual(SAVED["bromley"]["bankHolidays"], ["2027-05-03"])
 
+    def test_reads_a_page_per_year(self):
+        """Southwark and Greenwich: the first page only links to the years."""
+        year = GOOD.replace("School term dates 2026-27", "Academic year 2026 to 2027")
+        pages = {"https://x/dates": '<a href="/dates/2026">Academic year 2026 to 2027</a><h1>Dates</h1>', "https://x/dates/2026": year}
+        old, u.COUNCILS = u.COUNCILS, {"southwark": "https://x/dates"}
+        try: new, _, problems, _ = u.update({}, TODAY, pages.__getitem__, HOLIDAYS)
+        finally: u.COUNCILS = old
+        self.assertEqual((len(new["southwark"]["terms"]), problems), (6, []))
+
     def test_same_page_again_is_no_change(self):
         new, changes, problems, _ = run(GOOD, SAVED, datetime.date(2027, 1, 8))
         self.assertEqual((changes, problems, new["bromley"]["checkedOn"]), ([], [], "2027-01-08"))
@@ -41,7 +50,7 @@ class Tests(unittest.TestCase):
     def test_a_moved_date_is_picked_up(self):
         new, changes, problems, _ = run(GOOD.replace("Thursday 22 July", "Wednesday 21 July"), SAVED)
         self.assertEqual(new["lewisham"]["terms"][5]["end"], "2027-07-21")
-        self.assertEqual((len(changes), problems), (6, []))
+        self.assertEqual((len(changes), problems), (2 * len(u.COUNCILS), []))
 
     def test_wrong_weekday(self): self.kept(GOOD.replace("Friday 23 October", "Friday 24 October"), "really a Saturday")
     def test_wrong_year(self): self.kept(GOOD.replace("July 2027", "July 2026"), "the page says 2026")
@@ -53,7 +62,7 @@ class Tests(unittest.TestCase):
     def test_a_bad_far_year_does_not_block_this_one(self):
         far = "<h2>School term dates 2029-30</h2><p>Monday 3 September to Friday 18 October 2029</p>"
         new, _, problems, notes = run(GOOD + far)
-        self.assertEqual((len(new["bromley"]["terms"]), problems, len(notes)), (6, [], 3))
+        self.assertEqual((len(new["bromley"]["terms"]), problems, len(notes)), (6, [], len(u.COUNCILS)))
 
     def test_warns_before_dates_run_out(self):
         self.assertIn("run out on 2027-07-22", run(GOOD, SAVED, datetime.date(2027, 6, 1))[2][0])

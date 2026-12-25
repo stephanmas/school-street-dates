@@ -1,6 +1,6 @@
 # School term dates
 
-School term dates for Bromley, Lewisham and Croydon councils, with the bank holidays that fall inside them, in [`terms.json`](terms.json).
+School term dates for Bromley, Lewisham, Croydon, Southwark and Greenwich councils, with the bank holidays that fall inside them, in [`terms.json`](terms.json).
 
 Every Monday `update_terms.py` reads each council's own page and the GOV.UK bank holiday list. A school year is replaced only if:
 
