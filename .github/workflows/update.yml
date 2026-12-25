@@ -1,0 +1,36 @@
+name: Update term dates
+on:
+  schedule:
+    - cron: "23 5 * * 1"    # Mondays, 05:23 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: update
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest
+      - name: Read the council pages
+        id: read
+        run: |
+          code=0
+          python3 update_terms.py > report.txt 2>&1 || code=$?
+          cat report.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      # Councils that were read properly are saved even when another one has a problem.
+      - name: Save
+        run: |
+          rm report.txt
+          git diff --quiet terms.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add terms.json
+          git commit -m "Term dates checked $(date -u +%F)"
+          git push
+      # A failed run is what makes GitHub send an email.
+      - name: Report problems
+        if: steps.read.outputs.code != '0' && steps.read.outputs.code != '10'
+        run: echo "::error::A council's dates need checking by hand. See the report above." && exit 1
