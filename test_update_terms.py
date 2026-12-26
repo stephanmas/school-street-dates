@@ -1,5 +1,5 @@
 """python3 -m unittest     Uses invented pages, so it needs no network."""
-import datetime, json, unittest
+import datetime, json, re, unittest
 import update_terms as u
 
 GOOD = """<h2>School term dates 2026-27</h2><h3>Autumn term</h3>
@@ -42,6 +42,30 @@ class Tests(unittest.TestCase):
         try: new, _, problems, _ = u.update({}, TODAY, pages.__getitem__, HOLIDAYS)
         finally: u.COUNCILS = old
         self.assertEqual((len(new["southwark"]["terms"]), problems), (6, []))
+
+    def test_reads_first_and_last_days(self):
+        """Lambeth puts the label and the date on lines of their own. Wandsworth gives whole terms and the half term inside."""
+        ends = re.findall(r"(?:<p>|<li>)(?:Term 3: )?((?:Mon|Wed)\w+ \d+ \w+) (?:to|–) (\w+ \d+)(?:th)? (\w+)", GOOD)
+        lambeth = "<h2>School term dates 2026 to 2027</h2>" + "".join(
+            f"<h3>Term {n}</h3><dt>Start date</dt><br>{a}<br>Finish date<br>{b} {c}<br>Holiday<br>Monday 26 October 2026 to Friday 30 October 2026" for n, (a, b, c) in enumerate(ends))
+        whole = """<h2>2026/2027</h2><p>First day: Wednesday 2 September 2026</p><p>Last day: Friday 18 December 2026</p>
+<p>Half term: Monday 26 October 2026 to Friday 30 October 2026</p>
+<p>First day: Monday 4 January 2027</p><p>Last day: Thursday 25 March 2027</p><p>Half term: Monday 15 February to Friday 19 February</p>
+<p>First day: Monday 12 April 2027</p><p>Last day: Thursday 22 July 2027</p><p>Half term: Monday 31 May to Friday 4 June</p>
+<p>Bank holiday: Monday 4 May 2027</p>"""
+        # Merton heads each term and not the year. Sutton gives the half term before the last day, without weekdays.
+        merton = re.sub("<h2>.*?</h2>", "<h2>Autumn Term 2026</h2>", whole).replace("<p>First day: Monday 4", "<h2>Spring Term 2027</h2><p>First day: Monday 4") \
+            .replace("<p>First day: Monday 12", "<h2>Summer Term 2027</h2><p>First day: Monday 12")
+        sutton = """<h2>Term dates for academic year 2026 to 2027</h2><h3>Autumn term 2026</h3><p>First day: Wednesday 2 September 2026</p>
+<p>Half-term: 26 October 2026 to 31 October 2026</p><p>Last day: Friday 18 December 2026</p>
+<h3>Spring term 2027</h3><p>First day: Monday 4 January 2027</p><p>Half-term: 15 February to 19 February 2027</p><p>Last day: Thursday 25 March 2027</p>
+<h3>Summer term 2027</h3><p>First day: Monday 12 April 2027</p><p>Half-term: 31 May to 4 June 2027</p><p>Last day: Thursday 22 July 2027</p>"""
+        for page in (lambeth, whole, merton, sutton):
+            new, _, problems, _ = run(page)
+            self.assertEqual((new["lambeth"]["terms"], problems), (SAVED["lambeth"]["terms"], []))
+        self.kept(whole.replace("Monday 26 October 2026", "Tuesday 27 October 2026"), "not whole weeks")
+        self.kept(sutton.replace("26 October 2026 to", "27 October 2026 to"), "not whole weeks")
+        self.kept(whole.replace("<p>First day: Monday 4 January 2027</p>", ""), "no first day")
 
     def test_same_page_again_is_no_change(self):
         new, changes, problems, _ = run(GOOD, SAVED, datetime.date(2027, 1, 8))

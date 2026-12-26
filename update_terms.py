@@ -18,6 +18,13 @@ COUNCILS = {
     "croydon": "https://www.croydon.gov.uk/schools-and-education/schools/school-term-and-holiday-dates",
     "southwark": "https://www.southwark.gov.uk/schools-and-education/school-term-and-holiday-dates",
     "greenwich": "https://www.royalgreenwich.gov.uk/schools-and-education/school-term-dates",
+    "wandsworth": "https://www.wandsworth.gov.uk/schools-and-admissions/schools/school-term-dates/",
+    "lambeth": "https://www.lambeth.gov.uk/schools-education/school-term-holiday-dates",
+    "merton": "https://www.merton.gov.uk/education-and-learning/schools/school-term-dates-and-holidays",
+    "sutton": "https://www.sutton.gov.uk/schools-and-learning/school-admissions/school-term-dates",
+    # Achieving for Children runs the schools of both.
+    "kingston": "https://kr.afcinfo.org.uk/pages/community-information/information-and-advice/school-admissions/school-term-dates",
+    "richmond": "https://kr.afcinfo.org.uk/pages/community-information/information-and-advice/school-admissions/school-term-dates",
 }
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
 MONTHS = "January February March April May June July August September October November December".split()
@@ -25,12 +32,22 @@ MONTHS = "January February March April May June July August September October No
 DATE = rf"({'|'.join(DAYS)})\s*(\d{{1,2}})(?:st|nd|rd|th)?\s+({'|'.join(MONTHS)})(?:\s+(20\d\d))?"
 # Anchored at the start of the line, so "Half term: Monday ..." and "Easter holiday is ..." don't match.
 TERM = re.compile(rf"^(?:Term \d\s*:?\s*)?{DATE}\s*(?:to|-|–|—)\s*{DATE}", re.I)
-YEAR = re.compile(r"^(?:(?:School )?terms? dates|Academic year)\s+(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
+YEAR = re.compile(r"^(?:(?:School )?terms? dates(?: for academic year)?|Academic year)\s+(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
+SEASON = re.compile(r"^(Autumn|Spring|Summer) term (20\d\d)$", re.I)    # Merton has no heading for the school year
+PLAIN_YEAR = re.compile(r"^(20\d\d)/(?:20)?(\d\d)$")       # Wandsworth's headings
+# Lambeth, Wandsworth, Merton and Sutton give the two ends of a term on lines of their own. All but Lambeth's have the half
+# term inside, given after the last day or, in Sutton, before it and without weekdays.
+FIRST = re.compile(rf"^(?:First day|Start date)\s*:?\s*{DATE}$", re.I)
+LAST = re.compile(rf"^(?:Last day|Finish date)\s*:?\s*{DATE}$", re.I)
+LABEL = re.compile(r"^(?:First day|Start date|Last day|Finish date)\s*:?$", re.I)
+DAY = DATE.replace(r")\s*(\d", r")?\s*(\d", 1)
+HALF = re.compile(rf"^Half[ -]term\s*:?\s*{DAY}\s*(?:to|-|–|—)\s*{DAY}", re.I)
 
 class Problem(Exception): pass
 
 def fetch(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; school-streets-prototype/0.1)"})
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; school-streets-prototype/0.1)", "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"})
     with urllib.request.urlopen(request, timeout=30) as reply: return reply.read().decode("utf-8", "replace")
 
 def lines(page):
@@ -42,27 +59,60 @@ def lines(page):
 def read_date(weekday, day, month, year, school_year):
     month = [m.lower() for m in MONTHS].index(month.lower()) + 1
     expected = school_year if month >= 8 else school_year + 1
-    label = f"{weekday} {day} {MONTHS[month - 1]} {expected}"
+    label = f"{weekday or ''} {day} {MONTHS[month - 1]} {expected}".strip()
     if year and int(year) != expected: raise Problem(f"{label}: the page says {year}")
     try: date = datetime.date(expected, month, int(day))
     except ValueError: raise Problem(f"{label} does not exist")
-    if DAYS[date.weekday()].lower() != weekday.lower():
+    if weekday and DAYS[date.weekday()].lower() != weekday.lower():
         raise Problem(f"{label} is really a {DAYS[date.weekday()]}")
     return date
 
+def split(term, off, back, line):
+    """The two halves of a term around its half term"""
+    start, end = term
+    # Sutton sometimes counts the Saturday in.
+    if not (start < off <= back < end and off.weekday() == 0 and back.weekday() >= 4):
+        raise Problem(f"{line!r} is not whole weeks inside its term")
+    return [(start, off - datetime.timedelta(3)), (back + datetime.timedelta(7 - back.weekday()), end)]
+
 def read_terms(page):
     """{first year of school year: [(start, end), ...], or the Problem with it}"""
-    years, current = {}, None
-    for line in lines(page):
-        if heading := YEAR.match(line):
-            current = int(heading[1])
+    years, current, first, half, whole, label = {}, None, None, None, False, ""
+    page = lines(page)
+    # Where terms have labelled first and last days, a bare "Monday ... to Friday ..." is a holiday.
+    term = (FIRST, LAST, HALF) if any(LABEL.match(l) or FIRST.match(l) for l in page) else (TERM,)
+    for line in page:
+        if LABEL.match(line):
+            label = line
+            continue
+        line, label = f"{label} {line}".strip(), ""
+        if heading := YEAR.match(line) or PLAIN_YEAR.match(line):
+            current, first, whole = int(heading[1]), None, False
             if (current + 1) % 100 != int(heading[2]): raise Problem(f"odd heading: {line!r}")
-        elif (found := TERM.match(line)) and current:
-            g = found.groups()
-            terms = years.setdefault(current, [])
-            if isinstance(terms, Problem): continue
-            try: terms.append((read_date(*g[:4], current), read_date(*g[4:], current)))
-            except Problem as problem: years[current] = problem
+            continue
+        if season := SEASON.match(line):
+            current, first, whole = int(season[2]) - (season[1].lower() != "autumn"), None, False
+            continue
+        found = next((m for m in (p.match(line) for p in term) if m), None)
+        if not found or not current: continue
+        g, kind = found.groups(), found.re
+        if kind is HALF and not whole and not first: continue         # only a note: the terms are already given as halves
+        terms = years.setdefault(current, [])
+        if isinstance(terms, Problem): continue
+        try:
+            if kind is TERM: terms.append((read_date(*g[:4], current), read_date(*g[4:], current)))
+            elif kind is FIRST: first, half, whole = read_date(*g, current), None, False
+            elif kind is LAST:
+                if not first: raise Problem(f"{line!r} has no first day before it")
+                ends = first, read_date(*g, current)
+                terms += split(ends, *half) if half else [ends]
+                first, half, whole = None, None, not half
+            else:
+                off = read_date(*g[:4], current), read_date(*g[4:], current), line
+                if first: half = off
+                else: terms += split(terms.pop(), *off)
+                whole = False
+        except Problem as problem: years[current] = problem
     return years
 
 def school_days(terms, holidays):
