@@ -29,15 +29,21 @@ COUNCILS = {
     "kensington": "https://www.rbkc.gov.uk/children-and-education/school-admissions/school-term-and-holiday-dates",
     # Achieving for Children runs the schools of both.
     "kingston": "https://kr.afcinfo.org.uk/pages/community-information/information-and-advice/school-admissions/school-term-dates",
+    "haringey": "https://haringey.gov.uk/schools-learning/schools/school-term-dates",
+    "brent": "https://www.brent.gov.uk/termdates",
+    "islington": "https://www.islington.gov.uk/children-and-families/schools/term-and-holiday-dates",
+    "newham": "https://www.newham.gov.uk/downloads/download/2922/school-term-and-holiday-dates",
     "richmond": "https://kr.afcinfo.org.uk/pages/community-information/information-and-advice/school-admissions/school-term-dates",
 }
+# Newham gives its dates only in PDFs, which a person has copied into terms.json. They count as checked while its page lists the same files.
+BY_HAND = {"newham": ["/downloads/file/11386/school-term-and-holiday-dates-calendar-2027-2028", "/downloads/file/8985/school-term-and-holiday-dates-calendar-2026-2027"]}
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
 MONTHS = "January February March April May June July August September October November December".split()
 
 DATE = rf"({'|'.join(DAYS)})\s*(\d{{1,2}})(?:st|nd|rd|th)?\s+({'|'.join(MONTHS)})(?:\s+(20\d\d))?"
 # Anchored at the start of the line, so "Half term: Monday ..." and "Easter holiday is ..." don't match.
 TERM = re.compile(rf"^(?:Term \d\s*:?\s*)?{DATE}\s*(?:to|-|–|—)\s*{DATE}", re.I)
-YEAR = re.compile(r"^(?:(?:Determined )?(?:School )?terms?(?: and holiday)? dates(?: for(?: academic year)?)?|Academic year)\s+(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
+YEAR = re.compile(r"^(?:(?:The )?(?=20\d\d/(?:20)?\d\d (?:academic year$|term and holiday dates\b))|(?:Determined )?(?:School )?terms?(?: and holiday)? dates(?: for(?: academic year)?)?\s+|Academic year\s+)(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
 SEASON = re.compile(r"^(Autumn|Spring|Summer) term (20\d\d)$", re.I)    # Merton has no heading for the school year
 CALENDAR_YEAR, BARE_SEASON = re.compile(r"^20\d\d$"), re.compile(r"^\W*(Autumn|Spring|Summer) term$", re.I)      # Hillingdon
 PLAIN_YEAR = re.compile(r"^(20\d\d)/(?:20)?(\d\d)$")       # Wandsworth's headings
@@ -45,6 +51,8 @@ PLAIN_YEAR = re.compile(r"^(20\d\d)/(?:20)?(\d\d)$")       # Wandsworth's headin
 # term inside, given after the last day or, in Sutton, before it and without weekdays.
 FIRST = re.compile(rf"^(?:First day|Start date|Start of term|Term starts|Starts)\s*:?\s*{DATE}$", re.I)
 LAST = re.compile(rf"^(?:Last day|Finish date|End of term|Ends)\s*:?\s*{DATE}$", re.I)
+# Haringey has a table, so each date is on a line of its own after the name of its half term.
+CELL, ROW = re.compile(rf"^{DATE}$", re.I), re.compile(r"^(?:Autumn|Spring|Summer) term \((?:first|second) half\)$", re.I)
 LABEL = re.compile(r"^(?:First day|Start date|Last day|Finish date|Term starts|End of term|Starts|Ends|Half term)\s*:?$", re.I)
 DAY = DATE.replace(r")\s*(\d", r")?\s*(\d", 1)
 HALF = re.compile(rf"^Half[ -]term\s*:?\s*{DAY}\s*(?:to|-|–|—)\s*{DAY}", re.I)
@@ -64,6 +72,18 @@ def lines(page):
     page = re.sub(r"(?i)<(?:/?(?:p|li|h\d|tr|td|th|div|ul|ol|table|section)|br)\b[^>]*>", "\n", page)
     text = html.unescape(re.sub(r"<[^>]+>", " ", page))
     return [l for l in (re.sub(r"\s+", " ", l).strip() for l in text.split("\n")) if l]
+
+def rows(page):
+    """The page's lines, with a table's two dates put on one line: "Monday 2 November 2026 to Friday 18 December 2026" """
+    out, dates = [], None
+    for line in page:
+        if ROW.match(line): dates = []
+        elif dates is not None and CELL.match(line):
+            dates.append(line)
+            if len(dates) < 2: continue
+            line, dates = " to ".join(dates), None
+        out.append(line)
+    return out
 
 def read_date(weekday, day, month, year, school_year):
     month = [m.lower() for m in MONTHS].index(month.lower()) + 1
@@ -89,7 +109,7 @@ def split(term, off, back, line):
 def read_terms(page):
     """{first year of school year: [(start, end), ...], or the Problem with it}"""
     years, current, first, half, whole, label, calendar = {}, None, None, None, False, "", None
-    page = lines(page)
+    page = rows(lines(page))
     # Where terms have labelled first and last days, a bare "Monday ... to Friday ..." is a holiday.
     labelled = any(LABEL.match(l) and not re.match("half", l, re.I) or FIRST.match(l) for l in page)
     term = (FIRST, LAST, HALF) if labelled else (TERM, HALF)
@@ -109,6 +129,8 @@ def read_terms(page):
         if calendar and (season := BARE_SEASON.match(line)):
             current, first, whole = calendar - (season[1].lower() != "autumn"), None, False
             continue
+        line = re.sub(rf"({'|'.join(DAYS)}),", r"\1", line)       # Brent has "Monday, 25 October 2027"
+        line = re.sub(r"^(?:First|Second) Half of \w+ Term\s*:\s*", "", re.sub(r"^Half-Term\s*:?\s*School Holidays\s*:?", "Half term:", line, flags=re.I), flags=re.I)
         line = ONE_MONTH.sub(r"\1 \3 \2", re.sub(r"(\d)& ", r"\1 ", line))     # Kensington & Chelsea has "Friday 12& February"
         found = next((m for m in (p.match(line) for p in term) if m), None)
         if not found or not current: continue
@@ -165,15 +187,23 @@ def read_council(council, saved, holidays, this_year, get=fetch):
     """(entry, problems, notes)"""
     url = COUNCILS[council]
     page = get(url)
+    if council in BY_HAND:
+        listed = set(re.findall(r'href="(/downloads/file/[^"]+)"', page))
+        if listed != set(BY_HAND[council]): raise Problem("the PDFs on its page have changed, so its dates need copying again")
+        held = by_year(saved)
+        if this_year not in held: raise Problem("this school year is missing")
+        for year, terms in held.items(): validate(year, terms, holidays)
+        return {**saved, "bankHolidays": [h for h in holidays if any(t["start"] <= h <= t["end"] for t in saved["terms"])]}, [], []
     years = read_terms(page)
-    # Bromley, Southwark and Greenwich give each school year its own page, linked from the others.
+    # Bromley, Southwark, Greenwich and Haringey give each school year its own page, linked from the others.
     for link, label in re.findall(r'(?is)<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page):
         label = " ".join(lines(label))
         linked = urllib.parse.urljoin(url, html.unescape(link)).split("#")[0]
         heading = YEAR.search(label.lstrip(": "))
         if heading and int(heading[1]) >= this_year and int(heading[1]) not in years \
                 and urllib.parse.urlparse(linked).netloc == urllib.parse.urlparse(url).netloc:
-            for year, terms in read_terms(get(linked)).items(): years.setdefault(year, terms)
+            # Haringey's list every year in their menus, so links there aren't headings.
+            for year, terms in read_terms(re.sub(r"(?is)<a\b.*?</a>", "", get(linked))).items(): years.setdefault(year, terms)
     if not any(y >= this_year for y in years): raise Problem("no dates found on the page")
     held = by_year(saved)
     good, problems, notes = {}, [], []

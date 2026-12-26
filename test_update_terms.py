@@ -18,6 +18,8 @@ def run(page, old=None, today=TODAY):
         return page
     return u.update(old or {}, today, get, HOLIDAYS)
 
+EVERY = u.COUNCILS
+u.COUNCILS = {c: page for c, page in EVERY.items() if c not in u.BY_HAND}
 SAVED = run(GOOD)[0]
 
 class Tests(unittest.TestCase):
@@ -42,6 +44,36 @@ class Tests(unittest.TestCase):
         try: new, _, problems, _ = u.update({}, TODAY, pages.__getitem__, HOLIDAYS)
         finally: u.COUNCILS = old
         self.assertEqual((len(new["southwark"]["terms"]), problems), (6, []))
+
+    def test_reads_a_table_and_commas(self):
+        """Haringey has a cell for each date and links to other years in its menu. Brent has commas, and Islington its own headings."""
+        halves = re.findall(r"(?:<p>|<li>)(?:Term 3: )?((?:Mon|Wed)\w+ \d+ \w+) (?:to|–) (\w+ \d+)(?:th)? (\w+)", GOOD)
+        def year(month): return 2026 if month in ("September", "October", "November", "December") else 2027
+        dates = [(f"{a} {year(a.split()[-1])}", f"{b} {c} {year(c)}") for a, b, c in halves]
+        names = [f"{t} term ({h} half)" for t in ("Autumn", "Spring", "Summer") for h in ("first", "second")]
+        table = "".join(f"<tr><td>{n}<br>38 term days</td><td>{a}</td><td>{b}</td></tr><tr><td>Half term holiday</td><td>Monday 26 October 2026</td><td>Friday 30 October 2026</td></tr>"
+                        for n, (a, b) in zip(names, dates))
+        haringey = f'<h1>School term dates 2026 to 2027</h1><a href="/2027">Term dates 2027 to 2028</a>{table}'
+        brent = "<p>The 2026/27 term and holiday dates below are for community schools only.</p>" + "".join(
+            f"<p>First Half of Autumn Term: {a.replace(' ', ', ', 1)} - {b.replace(' ', ', ', 1)}</p>" for a, b in dates)
+        islington = "<h2>2026/2027 academic year</h2>" + "".join(f"<p>{a} to {b}</p>" for a, b in dates)
+        pages = {"https://x/dates": '<a href="/dates/2026">Term dates 2026 to 2027</a>', "https://x/dates/2026": haringey, "https://x/b": brent, "https://x/i": islington}
+        old, u.COUNCILS = u.COUNCILS, {"haringey": "https://x/dates", "brent": "https://x/b", "islington": "https://x/i"}
+        try: new, _, problems, _ = u.update({}, TODAY, pages.__getitem__, HOLIDAYS)
+        finally: u.COUNCILS = old
+        self.assertEqual(([c["terms"] for c in new.values()], problems), ([SAVED["bromley"]["terms"]] * 3, []))
+
+    def test_dates_copied_by_hand(self):
+        """Newham's are in PDFs: checked while its page lists the same files, and a problem once it doesn't."""
+        saved, day = {"newham": {**SAVED["bromley"], "checkedOn": "2026-12-25"}}, datetime.date(2027, 1, 8)
+        same = "".join(f'<a href="{f}">Dates</a>' for f in u.BY_HAND["newham"])
+        old, u.COUNCILS = u.COUNCILS, {"newham": EVERY["newham"]}
+        try:
+            new, changes, problems, _ = u.update(saved, day, lambda url: same, HOLIDAYS)
+            self.assertEqual((new["newham"], changes, problems), ({**saved["newham"], "checkedOn": "2027-01-08"}, [], []))
+            new, changes, problems, _ = u.update(saved, day, lambda url: same + '<a href="/downloads/file/1/new">Dates</a>', HOLIDAYS)
+            self.assertEqual((new, changes, len(problems)), (saved, [], 1))
+        finally: u.COUNCILS = old
 
     def test_reads_first_and_last_days(self):
         """Lambeth puts the label and the date on lines of their own. Wandsworth gives whole terms and the half term inside."""
