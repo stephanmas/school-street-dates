@@ -60,7 +60,16 @@ class Tests(unittest.TestCase):
 <p>Half-term: 26 October 2026 to 31 October 2026</p><p>Last day: Friday 18 December 2026</p>
 <h3>Spring term 2027</h3><p>First day: Monday 4 January 2027</p><p>Half-term: 15 February to 19 February 2027</p><p>Last day: Thursday 25 March 2027</p>
 <h3>Summer term 2027</h3><p>First day: Monday 12 April 2027</p><p>Half-term: 31 May to 4 June 2027</p><p>Last day: Thursday 22 July 2027</p>"""
-        for page in (lambeth, whole, merton, sutton):
+        # Hounslow gives whole terms on one line, Ealing and Hammersmith & Fulham have other labels, and Hillingdon heads calendar years.
+        hounslow = """<h2>School term dates for 2026/27</h2><p>Wednesday 2 September to Friday 18 December 2026 (73 days)</p>
+<p>Half term: Monday 26 October to Friday 30 October 2026</p><p>Monday 4 January to Thursday 25 March 2027</p><p>Half term: Monday 15 February to Friday 19 February 2027</p>
+<p>Monday 12 April to Thursday 22 July 2027</p><p>Half term: Monday 31 May to Friday 4 June 2027</p>"""
+        ealing = re.sub("<h2>.*?</h2>", "<h1>Academic year 2026/27</h1>", whole).replace("First day", "Start of term").replace("Last day", "End of term")
+        hammersmith = re.sub("<h2>.*?</h2>", "<h2>Term and holiday dates for 2026-27</h2>", whole).replace("First day:", "Starts<br>").replace("Last day:", "Ends<br>").replace("Half term:", "Half term<br>")
+        hillingdon = """<h2>2026</h2><h3>Autumn term</h3><p>Term starts<br>Wednesday 2 September</p><p>Half term<br>Monday 26 to Friday 30 October</p><p>End of term<br>Friday 18 December</p>
+<h2>2027</h2><h3>Spring term</h3><p>Term starts<br>Monday 4 January</p><p>Half term<br>Monday 15 to Friday 19 February</p><p>End of term<br>Thursday 25 March</p>
+<h3>Summer term</h3><p>Term starts<br>Monday 12 April</p><p>Half term<br>Monday 31 May to Friday 4 June</p><p>End of term<br>Thursday 22 July</p>"""
+        for page in (lambeth, whole, merton, sutton, hounslow, ealing, hammersmith, hillingdon):
             new, _, problems, _ = run(page)
             self.assertEqual((new["lambeth"]["terms"], problems), (SAVED["lambeth"]["terms"], []))
         self.kept(whole.replace("Monday 26 October 2026", "Tuesday 27 October 2026"), "not whole weeks")
@@ -87,6 +96,14 @@ class Tests(unittest.TestCase):
         far = "<h2>School term dates 2029-30</h2><p>Monday 3 September to Friday 18 October 2029</p>"
         new, _, problems, notes = run(GOOD + far)
         self.assertEqual((len(new["bromley"]["terms"]), problems, len(notes)), (6, [], len(u.COUNCILS)))
+
+    def test_nothing_after_a_missing_year(self):
+        later = """<h2>School term dates for 2027/28</h2><p>Monday 4 January to Friday 31 March 2028</p>
+<h2>School term dates for 2028/29</h2><p>Friday 1 September to Friday 20 October 2028</p><p>Monday 30 October to Friday 15 December 2028</p>
+<p>Tuesday 2 January to Friday 9 February 2029</p><p>Monday 19 February to Thursday 29 March 2029</p>
+<p>Monday 16 April to Friday 25 May 2029</p><p>Monday 4 June to Tuesday 24 July 2029</p>"""
+        new, _, problems, _ = run(GOOD + later)
+        self.assertEqual((len(new["bromley"]["terms"]), len(problems)), (6, len(u.COUNCILS)))
 
     def test_warns_before_dates_run_out(self):
         self.assertIn("run out on 2027-07-22", run(GOOD, SAVED, datetime.date(2027, 6, 1))[2][0])
