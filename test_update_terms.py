@@ -19,7 +19,7 @@ def run(page, old=None, today=TODAY):
     return u.update(old or {}, today, get, HOLIDAYS)
 
 EVERY = u.COUNCILS
-u.COUNCILS = {c: page for c, page in EVERY.items() if c not in u.BY_HAND}
+u.COUNCILS = {c: page for c, page in EVERY.items() if c not in u.BY_HAND and c not in u.UNREAD}
 SAVED = run(GOOD)[0]
 
 class Tests(unittest.TestCase):
@@ -74,6 +74,30 @@ class Tests(unittest.TestCase):
             new, changes, problems, _ = u.update(saved, day, lambda url: same + '<a href="/downloads/file/1/new">Dates</a>', HOLIDAYS)
             self.assertEqual((new, changes, len(problems)), (saved, [], 1))
         finally: u.COUNCILS = old
+
+    def test_sites_that_turn_programs_away(self):
+        """Never fetched. The day a person copied them stays, and it is a problem once they are about to run out."""
+        saved = {"camden": {**SAVED["bromley"], "checkedOn": "2026-12-26"}}
+        def never(url): raise AssertionError("fetched " + url)
+        old, u.COUNCILS = u.COUNCILS, {"camden": EVERY["camden"]}
+        try:
+            self.assertEqual(u.update(saved, datetime.date(2027, 1, 8), never, HOLIDAYS), (saved, [], [], []))
+            self.assertEqual(len(u.update(saved, datetime.date(2027, 6, 20), never, HOLIDAYS)[2]), 1)
+        finally: u.COUNCILS = old
+
+    def test_reads_hackney_and_waltham_forest(self):
+        """Hackney names a term's three dates on a row above them. Waltham Forest and Redbridge have more words in "Half term"."""
+        terms = [("Wednesday 2 September 2026", "Monday 26 October", "Friday 30 October 2026", "Friday 18 December 2026"),
+                 ("Monday 4 January 2027", "Monday 15 February", "Friday 19 February 2027", "Thursday 25 March 2027"),
+                 ("Monday 12 April 2027", "Monday 31 May", "Friday 4 June 2027", "Thursday 22 July 2027")]
+        hackney = "<h2>School calendar for 2026/27</h2>" + "".join(
+            f"<tr><th>Start of term</th><th>Half term</th><th>End of term</th></tr><tr><td>{a}</td><td>{b} to {c}</td><td>{d}</td></tr><p>Total days: 73</p>" for a, b, c, d in terms)
+        def forest(words): return "<h2>Dates for 2026 to 2027</h2>" + "".join(f"<p>{a} to {d}</p><p>{words} {b} to {c}</p>" for a, b, c, d in terms)
+        pages = {"https://x/h": hackney, "https://x/w": forest("Half-term holiday"), "https://x/r": forest("Half term break:")}
+        old, u.COUNCILS = u.COUNCILS, {"hackney": "https://x/h", "walthamforest": "https://x/w", "redbridge": "https://x/r"}
+        try: new, _, problems, _ = u.update({}, TODAY, pages.__getitem__, HOLIDAYS)
+        finally: u.COUNCILS = old
+        self.assertEqual(([c["terms"] for c in new.values()], problems), ([SAVED["bromley"]["terms"]] * 3, []))
 
     def test_reads_first_and_last_days(self):
         """Lambeth puts the label and the date on lines of their own. Wandsworth gives whole terms and the half term inside."""

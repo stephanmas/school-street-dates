@@ -33,17 +33,25 @@ COUNCILS = {
     "brent": "https://www.brent.gov.uk/termdates",
     "islington": "https://www.islington.gov.uk/children-and-families/schools/term-and-holiday-dates",
     "newham": "https://www.newham.gov.uk/downloads/download/2922/school-term-and-holiday-dates",
+    "hackney": "https://education.hackney.gov.uk/content/check-school-term-dates",
+    "walthamforest": "https://www.walthamforest.gov.uk/schools-education-and-learning/school-term-and-closure-dates/school-holiday-and-term-dates",
+    "redbridge": "https://www.redbridge.gov.uk/schools/school-holidays-and-term-dates",
+    "barnet": "https://www.barnet.gov.uk/schools-and-education/school-term-and-holiday-dates",
+    "camden": "https://www.camden.gov.uk/term-dates",
+    "enfield": "https://www.enfield.gov.uk/services/children-and-education/term-dates",
     "richmond": "https://kr.afcinfo.org.uk/pages/community-information/information-and-advice/school-admissions/school-term-dates",
 }
 # Newham gives its dates only in PDFs, which a person has copied into terms.json. They count as checked while its page lists the same files.
 BY_HAND = {"newham": ["/downloads/file/11386/school-term-and-holiday-dates-calendar-2027-2028", "/downloads/file/8985/school-term-and-holiday-dates-calendar-2026-2027"]}
+# These three sites turn programs away, so nothing here asks them. A person copies the dates, and "checkedOn" stays at the day they did.
+UNREAD = {"barnet", "camden", "enfield"}
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
 MONTHS = "January February March April May June July August September October November December".split()
 
 DATE = rf"({'|'.join(DAYS)})\s*(\d{{1,2}})(?:st|nd|rd|th)?\s+({'|'.join(MONTHS)})(?:\s+(20\d\d))?"
 # Anchored at the start of the line, so "Half term: Monday ..." and "Easter holiday is ..." don't match.
 TERM = re.compile(rf"^(?:Term \d\s*:?\s*)?{DATE}\s*(?:to|-|–|—)\s*{DATE}", re.I)
-YEAR = re.compile(r"^(?:(?:The )?(?=20\d\d/(?:20)?\d\d (?:academic year$|term and holiday dates\b))|(?:Determined )?(?:School )?terms?(?: and holiday)? dates(?: for(?: academic year)?)?\s+|Academic year\s+)(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
+YEAR = re.compile(r"^(?:School calendar for |Dates for |(?:The )?(?=20\d\d/(?:20)?\d\d (?:academic year$|term and holiday dates\b))|(?:Determined )?(?:School )?terms?(?: and holiday)? dates(?: for(?: academic year)?)?\s+|Academic year\s+)(20\d\d)\s*(?:to|/|-|–)\s*(?:20)?(\d\d)\b", re.I)
 SEASON = re.compile(r"^(Autumn|Spring|Summer) term (20\d\d)$", re.I)    # Merton has no heading for the school year
 CALENDAR_YEAR, BARE_SEASON = re.compile(r"^20\d\d$"), re.compile(r"^\W*(Autumn|Spring|Summer) term$", re.I)      # Hillingdon
 PLAIN_YEAR = re.compile(r"^(20\d\d)/(?:20)?(\d\d)$")       # Wandsworth's headings
@@ -55,7 +63,7 @@ LAST = re.compile(rf"^(?:Last day|Finish date|End of term|Ends)\s*:?\s*{DATE}$",
 CELL, ROW = re.compile(rf"^{DATE}$", re.I), re.compile(r"^(?:Autumn|Spring|Summer) term \((?:first|second) half\)$", re.I)
 LABEL = re.compile(r"^(?:First day|Start date|Last day|Finish date|Term starts|End of term|Starts|Ends|Half term)\s*:?$", re.I)
 DAY = DATE.replace(r")\s*(\d", r")?\s*(\d", 1)
-HALF = re.compile(rf"^Half[ -]term\s*:?\s*{DAY}\s*(?:to|-|–|—)\s*{DAY}", re.I)
+HALF = re.compile(rf"^Half[ -]term(?: break| holiday)?\s*:?\s*{DAY}\s*(?:to|-|–|—)\s*{DAY}", re.I)
 
 # "Monday 26 to Friday 30 October"
 ONE_MONTH = re.compile(rf"\b((?:{'|'.join(DAYS)}) \d{{1,2}}) (to (?:{'|'.join(DAYS)}) \d{{1,2}} ({'|'.join(MONTHS)}))\b", re.I)
@@ -83,6 +91,10 @@ def rows(page):
             if len(dates) < 2: continue
             line, dates = " to ".join(dates), None
         out.append(line)
+    # Hackney has a table with the three names on a row of their own, above their dates.
+    heads = ["Start of term", "Half term", "End of term"]
+    for i in range(len(out) - 5):
+        if out[i:i + 3] == heads: out[i:i + 6] = [f"{h} {d}" for h, d in zip(heads, out[i + 3:i + 6])] + [""] * 3
     return out
 
 def read_date(weekday, day, month, year, school_year):
@@ -186,6 +198,10 @@ def by_year(entry):
 def read_council(council, saved, holidays, this_year, get=fetch):
     """(entry, problems, notes)"""
     url = COUNCILS[council]
+    if council in UNREAD:
+        for year, terms in by_year(saved).items(): validate(year, terms, holidays)
+        if this_year not in by_year(saved): raise Problem("this school year is missing, and its dates need copying by hand")
+        return {k: v for k, v in saved.items() if k != "checkedOn"}, [], []
     page = get(url)
     if council in BY_HAND:
         listed = set(re.findall(r'href="(/downloads/file/[^"]+)"', page))
@@ -253,7 +269,7 @@ def update(old, today, get=fetch, holidays=None):
         past = today.isoformat()
         changes += [f"{council}: added {x}" for x in sorted(b - a)]
         changes += [f"{council}: removed {x}" for x in sorted(a - b) if x.split()[-1] >= past]
-        checked = before.get("checkedOn", today.isoformat()) if council_problems else today.isoformat()
+        checked = before.get("checkedOn", today.isoformat()) if council_problems or council in UNREAD else today.isoformat()
         new[council] = {**result, "checkedOn": checked}
         last = result["terms"][-1]["end"]
         if last < (today + datetime.timedelta(60)).isoformat():
