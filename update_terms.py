@@ -40,9 +40,25 @@ COUNCILS = {
     "camden": "https://www.camden.gov.uk/term-dates",
     "enfield": "https://www.enfield.gov.uk/services/children-and-education/term-dates",
     "richmond": "https://kr.afcinfo.org.uk/pages/community-information/information-and-advice/school-admissions/school-term-dates",
+    # Westminster sets its dates together with Kensington & Chelsea, and gives them only as PDFs.
+    "westminster": "https://www.rbkc.gov.uk/children-and-education/school-admissions/school-term-and-holiday-dates",
+    # The City publishes none. The one school with a School Street there, Charterhouse Square, is private, and all of its terms fall inside these.
+    "city": "https://www.rbkc.gov.uk/children-and-education/school-admissions/school-term-and-holiday-dates",
+    "towerhamlets": "https://www.towerhamlets.gov.uk/lgnl/education_and_learning/schools/term_and_holiday_dates.aspx",
+    "harrow": "https://www.harrow.gov.uk/schools-learning/school-term-dates",
+    "barking": "https://www.lbbd.gov.uk/school-term-dates-and-planned-closures",
+    "havering": "https://www.havering.gov.uk/downloads/download/173/term-dates",
 }
-# Newham gives its dates only in PDFs, which a person has copied into terms.json. They count as checked while its page lists the same files.
-BY_HAND = {"newham": ["/downloads/file/11386/school-term-and-holiday-dates-calendar-2027-2028", "/downloads/file/8985/school-term-and-holiday-dates-calendar-2026-2027"]}
+# These give their dates only in PDFs, which a person has copied into terms.json. They count as checked while the page lists the same files.
+BY_HAND = {
+    "barking": ["https://www.lbbd.gov.uk/sites/default/files/2026-07/LBBD%20Schools%20Term%20Dates%20Calendar%202027-28%20FINAL.pdf",
+                "https://www.lbbd.gov.uk/sites/default/files/2025-07/LBBD%202026%20-%202027%20-%20LBBD%20term%20dates%20calendar%20-%20Final%2014%20July%202025.pdf"],
+    "havering": ["/downloads/file/7028/term-dates-2026-2027", "/downloads/file/7346/term-dates-2027-2028"],
+    "newham": ["/downloads/file/11386/school-term-and-holiday-dates-calendar-2027-2028", "/downloads/file/8985/school-term-and-holiday-dates-calendar-2026-2027"]}
+# Older years on those pages, which don't matter
+OLD = re.compile(r"2025-2026|2025\.26|2024|2023|202223|/2022-|childcare")
+# A slip on a page, and what is used until the council corrects it. 25 July 2027 is a Sunday, and the same page starts the holiday on Monday the 26th.
+SLIPS = {"towerhamlets": ("Tuesday 25 July 2027", "Friday 23 July 2027")}
 # These three sites turn programs away, so nothing here asks them. A person copies the dates, and "checkedOn" stays at the day they did.
 UNREAD = {"barnet", "camden", "enfield"}
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
@@ -60,6 +76,7 @@ PLAIN_YEAR = re.compile(r"^(20\d\d)/(?:20)?(\d\d)$")       # Wandsworth's headin
 FIRST = re.compile(rf"^(?:First day|Start date|Start of term|Term starts|Starts)\s*:?\s*{DATE}$", re.I)
 LAST = re.compile(rf"^(?:Last day|Finish date|End of term|Ends)\s*:?\s*{DATE}$", re.I)
 # Haringey has a table, so each date is on a line of its own after the name of its half term.
+BREAK = re.compile(r"^(?:Christmas|Easter|Summer) break$", re.I)       # Tower Hamlets has a line for each, with its dates on the next
 CELL, ROW = re.compile(rf"^{DATE}$", re.I), re.compile(r"^(?:Autumn|Spring|Summer) term \((?:first|second) half\)$", re.I)
 LABEL = re.compile(r"^(?:First day|Start date|Last day|Finish date|Term starts|End of term|Starts|Ends|Half term)\s*:?$", re.I)
 DAY = DATE.replace(r")\s*(\d", r")?\s*(\d", 1)
@@ -84,7 +101,8 @@ def lines(page):
 def rows(page):
     """The page's lines, with a table's two dates put on one line: "Monday 2 November 2026 to Friday 18 December 2026" """
     out, dates = [], None
-    for line in page:
+    for i, line in enumerate(page):
+        if i and BREAK.match(page[i - 1]): continue
         if ROW.match(line): dates = []
         elif dates is not None and CELL.match(line):
             dates.append(line)
@@ -203,8 +221,9 @@ def read_council(council, saved, holidays, this_year, get=fetch):
         if this_year not in by_year(saved): raise Problem("this school year is missing, and its dates need copying by hand")
         return {k: v for k, v in saved.items() if k != "checkedOn"}, [], []
     page = get(url)
+    if council in SLIPS: page = page.replace(*SLIPS[council])
     if council in BY_HAND:
-        listed = set(re.findall(r'href="(/downloads/file/[^"]+)"', page))
+        listed = {f for f in re.findall(r'href="([^"]*(?:/downloads/file/|\.pdf)[^"]*)"', page) if not OLD.search(f)}
         if listed != set(BY_HAND[council]): raise Problem("the PDFs on its page have changed, so its dates need copying again")
         held = by_year(saved)
         if this_year not in held: raise Problem("this school year is missing")

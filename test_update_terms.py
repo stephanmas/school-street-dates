@@ -75,6 +75,20 @@ class Tests(unittest.TestCase):
             self.assertEqual((new, changes, len(problems)), (saved, [], 1))
         finally: u.COUNCILS = old
 
+    def test_reads_tower_hamlets(self):
+        """Its Christmas and Easter breaks are not terms, and its impossible last day is replaced until the council corrects it."""
+        page = "".join(f"<p>{x}</p>" for x in """School term dates 2026 to 2027|Term 1|Wednesday 2 September 2026 to Friday 23 October 2026 (38 days)|Half term
+            |Monday 26 October 2026 to Friday 30 October 2026|Term 2|Monday 2 November 2026 to Friday 18 December 2026|Christmas Break
+            |Monday 21 December 2026 to Friday 1 January 2027|Term 3|Monday 4 January 2027 to Friday 12 February 2027|Half term
+            |Monday 15 February 2027 to Friday 19 February 2027|Term 4|Monday 22 February 2027 to Thursday 25 March 2027|Easter Break
+            |Monday 29 March 2027 to Friday 9 April 2027|Term 5|Monday 12 April 2027 to Friday 28 May 2027|Half term|Monday 31 May 2027 to Friday 4 June 2027
+            |Term 6|Monday 7 June 2027 to Tuesday 25 July 2027 (37 days)|Summer Break|From Monday 26 July 2027""".split("|"))
+        old, u.COUNCILS = u.COUNCILS, {"towerhamlets": "https://x"}
+        try: new, _, problems, _ = u.update({}, TODAY, lambda url: page, HOLIDAYS)
+        finally: u.COUNCILS = old
+        terms = new["towerhamlets"]["terms"]
+        self.assertEqual((len(terms), terms[0]["end"], terms[2]["start"], terms[5]["end"], problems), (6, "2026-10-23", "2027-01-04", "2027-07-23", []))
+
     def test_sites_that_turn_programs_away(self):
         """Never fetched. The day a person copied them stays, and it is a problem once they are about to run out."""
         saved = {"camden": {**SAVED["bromley"], "checkedOn": "2026-12-26"}}
